@@ -1,0 +1,123 @@
+/************ BLYNK CONFIG ************/
+#define BLYNK_TEMPLATE_ID   "T........"
+#define BLYNK_TEMPLATE_NAME "Quickstart Device"
+#define BLYNK_AUTH_TOKEN    "..........L"
+#define BLYNK_PRINT Serial
+
+#include <WiFi.h>
+#include <WiFiClientSecure.h>
+#include <BlynkSimpleEsp32.h>
+
+/************ WIFI ************/
+char ssid[] = "Play internet_76A";
+char pass[] = "21994029";
+
+/************ MAIN PINS ************/
+const int INPUT_PIN = 27;                             // Канал 27 (рахує імпульси по GND)
+const int RELAY_PINS[5] = {16, 17, 18, 19, 21};       // Виходи на реле
+
+/************ ПАРАМЕТРИ ІМПУЛЬСІВ ************/
+const uint16_t PULSE_ON_MS  = 50;
+const uint16_t PULSE_OFF_MS = 100;
+
+unsigned long lastDebounceMs = 0;
+const uint16_t debounceMs = 50;
+bool lastInput = HIGH;
+bool inputState = HIGH;
+
+int pulseCount = 0;
+unsigned long lastPulseMs = 0;
+const unsigned long pulseSeriesTimeoutMs = 1000;
+
+/************ ДОПОМІЖНІ ФУНКЦІЇ ************/
+inline void relayWrite(int pin, bool on) {
+  digitalWrite(pin, on ? HIGH : LOW);
+}
+
+void delayWithBlynk(uint32_t ms) {
+  unsigned long start = millis();
+  while (millis() - start < ms) {
+    Blynk.run();
+    delay(1);
+  }
+}
+
+void sendPulses(int pin, int count) {
+  for (int i = 0; i < count; i++) {
+    relayWrite(pin, true);
+    delayWithBlynk(PULSE_ON_MS);
+    relayWrite(pin, false);
+    delayWithBlynk(PULSE_OFF_MS);
+  }
+}
+
+/************ BLYNK КНОПКИ ************/
+BLYNK_WRITE(V1) { if (param.asInt()) sendPulses(RELAY_PINS[0], 5); }
+BLYNK_WRITE(V2) { if (param.asInt()) sendPulses(RELAY_PINS[1], 10); }
+BLYNK_WRITE(V3) { if (param.asInt()) sendPulses(RELAY_PINS[2], 20); }
+BLYNK_WRITE(V4) { if (param.asInt()) sendPulses(RELAY_PINS[3], 20); }
+BLYNK_WRITE(V5) { if (param.asInt()) sendPulses(RELAY_PINS[4], 10); }
+
+/************ SETUP ************/
+void setup() {
+  Serial.begin(115200);
+  pinMode(INPUT_PIN, INPUT_PULLUP);  // Імпульси по GND
+
+  for (int i = 0; i < 5; i++) {
+    pinMode(RELAY_PINS[i], OUTPUT);
+    digitalWrite(RELAY_PINS[i], LOW);
+  }
+
+  WiFi.begin(ssid, pass);
+  Serial.print("Підключення до WiFi");
+  while (WiFi.status() != WL_CONNECTED) {
+    delay(500);
+    Serial.print(".");
+  }
+  Serial.println("\nWiFi OK");
+
+  Blynk.begin(BLYNK_AUTH_TOKEN, ssid, pass);
+  Serial.println("Blynk підключено. Пристрій готовий.");
+}
+
+/************ LOOP ************/
+void loop() {
+  Blynk.run();
+
+  bool reading = digitalRead(INPUT_PIN);
+  if (reading != lastInput)
+    lastDebounceMs = millis();
+
+  if (millis() - lastDebounceMs > debounceMs) {
+    if (reading != inputState) {
+      inputState = reading;
+      if (inputState == LOW) {   // Імпульс через GND
+        pulseCount++;
+        lastPulseMs = millis();
+        Serial.printf("Pulse detected! Count = %d\n", pulseCount);
+      }
+    }
+  }
+  lastInput = reading;
+
+  // Обробка серії імпульсів
+  if (pulseCount > 0 && (millis() - lastPulseMs > pulseSeriesTimeoutMs)) {
+    Serial.printf("Series complete: %d pulses\n", pulseCount);
+
+    if (pulseCount >= 3 && pulseCount <= 5) {
+      sendPulses(RELAY_PINS[0], 5);
+    } else if (pulseCount >= 8 && pulseCount <= 12) {
+      sendPulses(RELAY_PINS[1], 10);
+    } else if (pulseCount >= 18 && pulseCount <= 22) {
+      sendPulses(RELAY_PINS[2], 20);
+    } else if (pulseCount >= 28 && pulseCount <= 32) {
+      sendPulses(RELAY_PINS[3], 20);
+    } else if (pulseCount >= 38 && pulseCount <= 42) {
+      sendPulses(RELAY_PINS[4], 10);
+    } else {
+      Serial.println("Out of range");
+    }
+
+    pulseCount = 0;
+  }
+}
